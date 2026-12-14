@@ -272,6 +272,7 @@ async def run(context: task_context.TaskContextProtocol) -> task_context.TaskRes
     center_acquired = False
     target_acquired = False
     i_selected_target = None
+    center_priority = True
     touch_pos = QPoint()
     center_brightness = 255
     show_all_targets = True
@@ -283,27 +284,32 @@ async def run(context: task_context.TaskContextProtocol) -> task_context.TaskRes
 
         touch_pos = cursor
 
-        # Center always takes priority: being inside the center window counts
-        # as "at center" even if a peripheral window overlaps that same spot.
-        # Peripheral targets are only considered once the touch is outside
-        # the center window, so center_acquired/target_acquired stay mutually
-        # exclusive no matter how much the windows overlap.
-        center_acquired = distance(all_target_rects[i_center_target].center(), cursor) < all_target_windows[i_center_target]
+        # While the center is being acquired or held (center_priority), any touch
+        # inside the center window counts as center. From the go cue on, any touch
+        # inside the lit target's window counts as that target, whatever else
+        # overlaps it. Elsewhere, the nearest center wins, so a finger still
+        # leaving the center is not scored as a wrong target.
+        center_dist = distance(all_target_rects[i_center_target].center(), cursor)
+        in_center = center_dist < all_target_windows[i_center_target]
 
-        target_acquired = False
-        i_selected_target = None
+        hits = []
+        for i in i_periph_targs:
+            dist = distance(all_target_rects[i].center(), cursor)
+            if dist < all_target_windows[i]:
+                hits.append((dist, i))
 
-        if not center_acquired:
-            # Where peripheral windows overlap, the nearest target center wins,
-            # so the result does not depend on the order of targets in the config.
-            hits = []
-            for i in i_periph_targs:
-                dist = distance(all_target_rects[i].center(), cursor)
-                if dist < all_target_windows[i]:
-                    hits.append((dist, i))
-            if hits:
-                target_acquired = True
-                i_selected_target = min(hits)[1]
+        nearest = min(hits)[1] if hits else None
+
+        if not center_priority:
+            if any(i == current_target_to_highlight for _, i in hits):
+                in_center = False
+                nearest = current_target_to_highlight
+            elif in_center and hits and min(hits)[0] < center_dist:
+                in_center = False
+
+        center_acquired = in_center
+        target_acquired = not in_center and nearest is not None
+        i_selected_target = nearest if target_acquired else None
 
     context.widget.touch_listener = touch_handler
     state_brightness = 0
@@ -393,6 +399,7 @@ async def run(context: task_context.TaskContextProtocol) -> task_context.TaskRes
         target_acquired = False
         i_selected_target = None
         center_acquired = False
+        center_priority = True
 
         if step_idx == 0:
             while True:
@@ -464,6 +471,7 @@ async def run(context: task_context.TaskContextProtocol) -> task_context.TaskRes
 
         await context.log(f'BehavState=step_{step_idx}_go_cue')
         center_brightness = 10
+        center_priority = False
         context.widget.update()
 
         await context.log(f'BehavState=step_{step_idx}_reach')
