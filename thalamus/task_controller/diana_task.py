@@ -294,11 +294,16 @@ async def run(context: task_context.TaskContextProtocol) -> task_context.TaskRes
         i_selected_target = None
 
         if not center_acquired:
+            # Where peripheral windows overlap, the nearest target center wins,
+            # so the result does not depend on the order of targets in the config.
+            hits = []
             for i in i_periph_targs:
-                if distance(all_target_rects[i].center(), cursor) < all_target_windows[i]:
-                    target_acquired = True
-                    i_selected_target = i
-                    break
+                dist = distance(all_target_rects[i].center(), cursor)
+                if dist < all_target_windows[i]:
+                    hits.append((dist, i))
+            if hits:
+                target_acquired = True
+                i_selected_target = min(hits)[1]
 
     context.widget.touch_listener = touch_handler
     state_brightness = 0
@@ -410,9 +415,9 @@ async def run(context: task_context.TaskContextProtocol) -> task_context.TaskRes
                 acquired = await wait_for(context, check_touch, config.start_timeout)
 
                 if wrong_touch_occurred:
-                    await fail_trial('wrong_touch_initiation')
                     if i_selected_target is not None:
                         behav_result['selected_targets'].append(int(i_selected_target))
+                    await fail_trial('wrong_touch_initiation')
                     return task_context.TaskResult(False)
                 elif acquired:
                     break
@@ -468,9 +473,9 @@ async def run(context: task_context.TaskContextProtocol) -> task_context.TaskRes
             return task_context.TaskResult(False)
 
         if i_selected_target != target_idx:
-            await fail_trial('wrong_target')
             if i_selected_target is not None:
                 behav_result['selected_targets'].append(int(i_selected_target))
+            await fail_trial('wrong_target')
             return task_context.TaskResult(False)
 
         behav_result['selected_targets'].append(i_selected_target)
